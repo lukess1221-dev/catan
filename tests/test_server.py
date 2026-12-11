@@ -121,3 +121,16 @@ def test_six_player_room(client):
 
 def test_bad_game_type_rejected(client):
     assert client.post("/api/rooms", json={"name": "A", "variant": "huge"}).status_code == 400
+
+
+def test_cities_and_knights_room(client):
+    host = client.post("/api/rooms", json={"name": "A", "ck": True}).json()
+    client.post(f"/api/rooms/{host['code']}/join", json={"name": "B"})
+    assert client.get(f"/api/rooms/{host['code']}").json()["ck"] is True
+    with client.websocket_connect(f"/ws/{host['code']}?token={host['token']}") as ws:
+        latest(ws)
+        ws.send_json({"kind": "start"})
+        game = latest(ws)["game"]
+        assert game["ck"] is True and game["win_points"] == 13
+        assert "paper" in game["players"][0]["hand"]
+        assert game["players"][1]["progress"] is None  # other players' progress cards are hidden

@@ -79,6 +79,14 @@
   --player-4: #8a4fc4;
   --player-5: #12a4a0;
   --player-6: #7a4a24;
+  --card-paper: #c9b79a;
+  --card-cloth: #8e6fb5;
+  --card-coin: #a89a6a;
+  --track-trade: #d9a520;
+  --track-politics: #2f6fd6;
+  --track-science: #2e9a52;
+  --wall: #e9e2cf;
+  --die-red: #c0392b;
   --piece-edge: #1d2a2e;
 
   /* game panel */
@@ -131,6 +139,14 @@
   --player-4: #b07cff;
   --player-5: #2ee6c8;
   --player-6: #c98a52;
+  --card-paper: #b8a888;
+  --card-cloth: #9a7fd0;
+  --card-coin: #b8a565;
+  --track-trade: #f2c14e;
+  --track-politics: #4d8bff;
+  --track-science: #3cc76f;
+  --wall: #4a5590;
+  --die-red: #d6336c;
   --piece-edge: #0b0f22;
 
   --card-bg: #262f57;
@@ -182,6 +198,14 @@
   --player-4: #8a5cc7;
   --player-5: #1aa39c;
   --player-6: #8b5a2b;
+  --card-paper: #e2d3b4;
+  --card-cloth: #b9a2dc;
+  --card-coin: #d4c58e;
+  --track-trade: #e0a826;
+  --track-politics: #3a74d0;
+  --track-science: #3a9f5c;
+  --wall: #ffffff;
+  --die-red: #d8433a;
   --piece-edge: #22313f;
 
   --card-bg: #f3f7fa;

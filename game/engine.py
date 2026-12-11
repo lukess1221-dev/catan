@@ -104,6 +104,7 @@ class Game:
         self.turn_owner = 0  # whose turn it is (the dice roller)
         self.sub = "own"  # own | paired | special: which part of the turn we're in
         self.special_queue: list[int] = []
+        self.win_points = WIN_POINTS
 
         self.buildings: dict[int, dict] = {}  # vertex id -> {"player": id, "type": "settlement"|"city"}
         self.roads: dict[int, int] = {}  # edge id -> player id
@@ -192,7 +193,7 @@ class Game:
     def legal_settlements(self, pid: int) -> list[int]:
         out = []
         for v in self.board.vertices:
-            if v.id in self.buildings or any(n in self.buildings for n in v.neighbors):
+            if self._occupied(v.id) or any(n in self.buildings for n in v.neighbors):
                 continue
             if self.phase == "play" and not any(self.roads.get(e) == pid for e in v.edges):
                 continue
@@ -213,12 +214,25 @@ class Game:
                 if b and b["player"] == pid:
                     out.append(e.id)
                     break
-                if b:  # an opponent's building blocks the road from continuing here
+                if self._blocked(end, pid):  # an opponent's piece stops the road continuing here
                     continue
                 if any(self.roads.get(x) == pid for x in self.board.vertices[end].edges if x != e.id):
                     out.append(e.id)
                     break
         return out
+
+    def _occupied(self, vertex: int) -> bool:
+        """Is something already standing on this corner?"""
+        return vertex in self.buildings
+
+    def _blocked(self, vertex: int, pid: int) -> bool:
+        """Does another player's piece on this corner cut pid's roads?"""
+        b = self.buildings.get(vertex)
+        return bool(b and b["player"] != pid)
+
+    def hand_limit(self, pid: int) -> int:
+        """Cards you can hold when a 7 is rolled without discarding."""
+        return 7
 
     def legal_cities(self, pid: int) -> list[int]:
         return [v for v, b in self.buildings.items() if b["player"] == pid and b["type"] == "settlement"]
@@ -266,9 +280,8 @@ class Game:
         def walk(v: int, used: set, length: int) -> None:
             nonlocal best
             best = max(best, length)
-            b = self.buildings.get(v)
-            if length and b and b["player"] != pid:
-                return  # can't pass through an opponent's building
+            if length and self._blocked(v, pid):
+                return  # can't pass through an opponent's piece
             for eid, nxt in adj[v]:
                 if eid not in used:
                     used.add(eid)
@@ -324,7 +337,7 @@ class Game:
             self._check_win(self.current)
 
     def _check_win(self, pid: int) -> None:
-        if self.points(pid) >= WIN_POINTS:
+        if self.points(pid) >= self.win_points:
             self.phase = "over"
             self.winner = pid
             self.log.append(f"{self.name(pid)} wins with {self.points(pid)} points!")
@@ -438,7 +451,7 @@ class Game:
         total = sum(self.dice)
         self.log.append(f"{self.name(pid)} rolled {total}.")
         if total == 7:
-            self.discards = {p.id: p.cards() // 2 for p in self.players if p.cards() > 7}
+            self.discards = {p.id: p.cards() // 2 for p in self.players if p.cards() > self.hand_limit(p.id)}
             self.after_robber = "main"
             self.stage = "discard" if self.discards else "robber"
             return
@@ -721,7 +734,7 @@ class Game:
             "longest_road": self.longest_road,
             "largest_army": self.largest_army,
             "winner": self.winner,
-            "win_points": WIN_POINTS,
+            "win_points": self.win_points,
             "costs": COSTS,
             "legal": legal if viewer is None or viewer == active else {k: [] for k in legal},
             "log": self.log[-40:],

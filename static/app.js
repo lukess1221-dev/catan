@@ -26,9 +26,11 @@ const TURN_RULES = {
   special_build: ["Special build phase", "After each turn, everyone else may build with the cards in hand. No trading. This is the rule Colonist uses."],
   paired: ["Paired players", "Each turn is shared with the player 3 seats to the left, who may build, trade with the bank and play a development card. The official rule since 2021."],
 };
-function gameLabel(variant, rule) {
-  return variant === "big" ? `${GAME_TYPES.big[0]}, ${TURN_RULES[rule][0].toLowerCase()}` : GAME_TYPES.base[0];
+function gameLabel(variant, rule, ck) {
+  const base = variant === "big" ? `${GAME_TYPES.big[0]}, ${TURN_RULES[rule][0].toLowerCase()}` : GAME_TYPES.base[0];
+  return ck ? `${base}, with Cities & Knights` : base;
 }
+const cardName = (c) => RES_NAME[c] || COMMODITY_NAME[c];
 
 const THEMES = [
   ["chart", "Sea chart", ["#3f6b4a", "#e0b548", "#163a45"]],
@@ -49,10 +51,16 @@ let error = null;
 let draft = freshDraft();
 let homeVariant = null; // set from saved choice at start
 let homeRule = null;
+let homeCk = false;
+let pending = null; // a progress card waiting for its target: {card, index, spec, picks}
+let moveFrom = null; // the knight picked to move
 
 function freshDraft() {
-  const zero = () => Object.fromEntries(RES.map((r) => [r, 0]));
-  return { give: zero(), get: zero(), discard: zero(), to: null, bankGive: "wood", bankGet: "brick", yop: ["wood", "wood"], mono: "wood" };
+  const zero = () => Object.fromEntries([...RES, ...COMMODITIES].map((r) => [r, 0]));
+  return {
+    give: zero(), get: zero(), discard: zero(), take: zero(), to: null, bankGive: "wood", bankGet: "brick",
+    yop: ["wood", "wood"], mono: "wood", alch: [3, 5], cardPick: "wood", victim: null,
+  };
 }
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -137,8 +145,8 @@ function send(msg) {
   socket.send(JSON.stringify(msg));
 }
 const act = (action) => {
-  if (["offer_trade", "discard"].includes(action.type)) draft = { ...freshDraft(), bankGive: draft.bankGive, bankGet: draft.bankGet };
-  if (["place_road", "place_settlement", "place_city"].includes(action.type) && room.game.stage === "main") mode = null;
+  if (["offer_trade", "discard", "take_cards"].includes(action.type)) draft = { ...freshDraft(), bankGive: draft.bankGive, bankGet: draft.bankGet };
+  if (room.game.stage === "main") { mode = null; moveFrom = null; pending = null; }
   send({ kind: "action", action });
 };
 
@@ -152,9 +160,12 @@ function onRoom(view) {
     if (!before || !before.game) draft = freshDraft();
     const g = view.game;
     const mine = g.active === view.you;
-    const autoModes = { settlement: "settlement", road: "road", road_building: "road", robber: "robber" };
+    const autoModes = { settlement: "settlement", road: "road", road_building: "road", robber: "robber", place_knight: "knight_place" };
     if (mine && autoModes[g.stage]) mode = autoModes[g.stage];
-    else if (!mine || g.stage !== "main" || g.offer || g.phase === "over" || mode === "robber") mode = null;
+    else if (!mine || g.stage !== "main" || g.offer || g.phase === "over" || Object.values(autoModes).includes(mode)) mode = null;
+    const myCards = g.players[view.you].progress || [];
+    if (!mine || !["main", "roll"].includes(g.stage) || (pending && !myCards.includes(pending.card))) pending = null;
+    if (mode !== "knight_move") moveFrom = null;
     document.title = g.phase === "play" && g.active === view.you ? "Your turn · Isles" : "Isles";
   } else {
     document.title = "Isles";
@@ -195,6 +206,10 @@ function renderHome() {
       <button class="choice" data-act="rule" data-v="${id}" aria-pressed="${homeRule === id}"><strong>${label}</strong><span>${sub}</span></button>`).join("")}
     </div>
     <p class="hint">This only applies once there are 5 or 6 players. With fewer, turns work as in the classic game.</p>` : ""}
+    <h3>Expansions</h3>
+    <div class="choices stacked">
+      <button class="choice" data-act="ck" aria-pressed="${homeCk}"><strong>Cities & Knights</strong><span>Knights, barbarian attacks, city improvements and progress cards. First to 13 points. Works with either board.</span></button>
+    </div>
     <button class="primary" data-act="create">Create a room</button>
   </section>
   <section>
@@ -210,7 +225,7 @@ function renderHome() {
 function renderJoin() {
   const r = joinInfo;
   const blocked = r.started ? "This game has already started." : r.full ? "This room is full." : null;
-  return `<div><h1>Join ${esc(r.host)}'s room</h1><p>Room ${r.code}: ${gameLabel(r.variant, r.turn_rule)}. ${plural(r.players.length, "player")} so far: ${r.players.map(esc).join(", ")}.</p></div>
+  return `<div><h1>Join ${esc(r.host)}'s room</h1><p>Room ${r.code}: ${gameLabel(r.variant, r.turn_rule, r.ck)}. ${plural(r.players.length, "player")} so far: ${r.players.map(esc).join(", ")}.</p></div>
   ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ""}
   ${blocked ? `<p class="error">${blocked}</p><button class="secondary" data-act="home">Back</button>` : `
   <section>
@@ -223,7 +238,7 @@ function renderJoin() {
 async function createRoom() {
   const name = document.getElementById("name").value;
   try {
-    const r = await api("/api/rooms", { name, variant: homeVariant, turn_rule: homeRule });
+    const r = await api("/api/rooms", { name, variant: homeVariant, turn_rule: homeRule, ck: homeCk });
     store("isles:name", name.trim());
     store(tokenKey(r.code), r.token);
     connect(r.code, r.token);
@@ -274,7 +289,7 @@ function renderWaiting() {
   const host = r.you === r.host;
   const link = `${location.origin}/?room=${r.code}`;
   const seatsLeft = r.max_players - r.players.length;
-  return `<div><h1>Room ${r.code}</h1><p class="game-type">${gameLabel(r.variant, r.turn_rule)}</p><p>${host ? "Send this link to your friends. They'll show up below when they join." : `You're in. Waiting for ${esc(r.players[r.host].name)} to start the game.`}</p></div>
+  return `<div><h1>Room ${r.code}</h1><p class="game-type">${gameLabel(r.variant, r.turn_rule, r.ck)}</p><p>${host ? "Send this link to your friends. They'll show up below when they join." : `You're in. Waiting for ${esc(r.players[r.host].name)} to start the game.`}</p></div>
   ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ""}
   <section>
     <h2>Invite link</h2>
@@ -312,6 +327,10 @@ function headline() {
   const g = G();
   const me = ME();
   if (g.phase === "over") return [g.winner === me ? "You win!" : `${nameOf(g.winner)} wins`, `${plural(g.players[g.winner].points, "point")}. Every card is now face up.`];
+  if (g.ck) {
+    const h = ckHeadline();
+    if (h) return h;
+  }
   if (g.stage === "discard") {
     const waiting = Object.keys(g.discards).map(Number);
     if (waiting.includes(me)) return ["Discard", `A 7 was rolled and you have too many cards. Pick ${g.discards[me]} to give up.`];
@@ -356,30 +375,30 @@ function headline() {
 }
 
 const PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
-function die(n) {
+function die(n, extra = "") {
   const cells = Array.from({ length: 9 }, (_, i) => `<span class="${n && PIPS[n].includes(i) ? "on" : ""}"></span>`);
-  return `<div class="die${n ? "" : " blank"}" aria-label="${n || "not rolled"}">${cells.join("")}</div>`;
+  return `<div class="die${n ? "" : " blank"} ${extra}" aria-label="${extra ? extra + " die " : ""}${n || "not rolled"}">${cells.join("")}</div>`;
 }
 
 function costChips(cost) {
   return Object.entries(cost)
-    .flatMap(([r, n]) => Array.from({ length: n }, () => `<span class="sw ${r}" title="${RES_NAME[r]}"></span>`))
+    .flatMap(([r, n]) => Array.from({ length: n }, () => `<span class="sw ${r}" title="${cardName(r)}"></span>`))
     .join("");
 }
 
 function stepper(group, res, max) {
   const value = draft[group][res];
   return `<div class="step">
-    <span class="sw ${res}"></span><span class="step-name">${RES_NAME[res]}</span>
+    <span class="sw ${res}"></span><span class="step-name">${cardName(res)}</span>
     <button class="mini" data-act="dec" data-key="${group}" data-res="${res}" ${value <= 0 ? "disabled" : ""} aria-label="Less ${res}">−</button>
     <span class="step-n">${value}</span>
     <button class="mini" data-act="inc" data-key="${group}" data-res="${res}" ${value >= max ? "disabled" : ""} aria-label="More ${res}">+</button>
   </div>`;
 }
 
-function resourceSelect(name, selected, ratios) {
-  return `<select data-field="${name}">${RES.map(
-    (r) => `<option value="${r}" ${r === selected ? "selected" : ""}>${ratios ? `${ratios[r]} ` : ""}${RES_NAME[r]}</option>`
+function resourceSelect(name, selected, ratios, list = RES) {
+  return `<select data-field="${name}">${list.map(
+    (r) => `<option value="${r}" ${r === selected ? "selected" : ""}>${ratios ? `${ratios[r]} ` : ""}${cardName(r)}</option>`
   ).join("")}</select>`;
 }
 
@@ -399,9 +418,9 @@ function sectionDice() {
   const [a, b] = g.dice || [0, 0];
   const p = g.players[ME()];
   const canRoll = isMyTurn() && g.stage === "roll";
-  const canKnight = canRoll && p.dev.includes("knight") && !g.dev_played;
+  const canKnight = !g.ck && canRoll && p.dev.includes("knight") && !g.dev_played;
   return `<section class="dice-row">
-    ${die(a)}${die(b)}
+    ${g.ck ? `${die(a, "red")}${die(b)}${ckDie(g.event)}` : `${die(a)}${die(b)}`}
     <div class="dice-total">${g.dice ? a + b : ""}</div>
     ${isMyTurn() && g.sub === "own" ? `<button class="primary small" data-act="roll" ${canRoll ? "" : "disabled"}>Roll dice</button>` : ""}
   </section>
@@ -412,9 +431,10 @@ function sectionHand() {
   const p = G().players[ME()];
   return `<section>
     <h2>Your cards</h2>
-    <div class="hand">${RES.map(
-      (r) => `<div class="card ${p.hand[r] ? "" : "empty"}"><span class="card-face ${r}">${p.hand[r]}</span><span>${RES_NAME[r]}</span></div>`
+    <div class="hand${G().ck ? " ck" : ""}">${cardList().map(
+      (r) => `<div class="card ${p.hand[r] ? "" : "empty"}"><span class="card-face ${r}">${p.hand[r]}</span><span>${cardName(r)}</span></div>`
     ).join("")}</div>
+    ${G().ck ? `<p class="hint">On a 7 you can hold ${p.hand_limit} cards.</p>` : ""}
   </section>`;
 }
 
@@ -427,8 +447,13 @@ function sectionBuild() {
     ["road", "Road", g.costs.road, p.pieces.road && g.legal.roads.length],
     ["settlement", "Settlement", g.costs.settlement, p.pieces.settlement && g.legal.settlements.length],
     ["city", "City", g.costs.city, p.pieces.city && g.legal.cities.length],
-    ["dev", "Development card", g.costs.dev, g.deck_left],
   ];
+  if (g.ck) {
+    items.push(["knight_build", "Knight", g.ck_costs.knight, g.legal.knight_spots.length]);
+    items.push(["wall", "City wall", g.ck_costs.wall, g.legal.wall_spots.length]);
+  } else {
+    items.push(["dev", "Development card", g.costs.dev, g.deck_left]);
+  }
   return `<section>
     <h2>Build</h2>
     <div class="build">${items.map(([key, label, cost, room]) => {
@@ -437,7 +462,9 @@ function sectionBuild() {
       return `<button class="build-btn" ${a} ${ok ? "" : "disabled"} aria-pressed="${mode === key}">
         <span>${label}</span><span class="cost">${costChips(cost)}</span></button>`;
     }).join("")}</div>
-    <p class="hint">${p.pieces.road} roads, ${p.pieces.settlement} settlements, ${p.pieces.city} cities left. ${g.deck_left} development cards in the deck.</p>
+    <p class="hint">${p.pieces.road} roads, ${p.pieces.settlement} settlements, ${p.pieces.city} cities left. ${g.ck
+      ? `Knights left: ${p.knight_pieces["1"]} basic, ${p.knight_pieces["2"]} strong, ${p.knight_pieces["3"]} mighty. ${3 - p.walls} walls left.`
+      : `${g.deck_left} development cards in the deck.`}</p>
   </section>`;
 }
 
@@ -463,7 +490,7 @@ function sectionDev() {
 function sectionOffer() {
   const g = G();
   const o = g.offer;
-  const list = (cards) => Object.entries(cards).map(([r, n]) => `${n} ${RES_NAME[r]}`).join(", ");
+  const list = (cards) => Object.entries(cards).map(([r, n]) => `${n} ${cardName(r)}`).join(", ");
   if (o.to === ME()) {
     return `<section class="offer pc${o.from}">
       <h2>${nameOf(o.from)} offers you a trade</h2>
@@ -495,8 +522,8 @@ function sectionTrade() {
   return `<section>
     <h2>Trade with the bank</h2>
     <div class="row bank">
-      <label>Give ${resourceSelect("bankGive", draft.bankGive, p.ratios)}</label>
-      <label>for 1 ${resourceSelect("bankGet", draft.bankGet)}</label>
+      <label>Give ${resourceSelect("bankGive", draft.bankGive, p.ratios, cardList())}</label>
+      <label>for 1 ${resourceSelect("bankGet", draft.bankGet, null, cardList())}</label>
       <button class="secondary small" data-act="bank" ${bankOk ? "" : "disabled"}>Trade</button>
     </div>
     <p class="hint">Numbers show how many you give. Ports you've built on lower them.</p>
@@ -505,8 +532,8 @@ function sectionTrade() {
     <h2>Offer a trade</h2>
     <label class="to">To <select data-field="to">${others.map((o) => `<option value="${o.id}" ${o.id === draft.to ? "selected" : ""}>${esc(o.name)} (${plural(o.cards, "card")})</option>`).join("")}</select></label>
     <div class="trade-cols">
-      <div><h3>You give</h3>${RES.map((r) => stepper("give", r, p.hand[r])).join("")}</div>
-      <div><h3>You get</h3>${RES.map((r) => stepper("get", r, 19)).join("")}</div>
+      <div><h3>You give</h3>${cardList().map((r) => stepper("give", r, p.hand[r])).join("")}</div>
+      <div><h3>You get</h3>${cardList().map((r) => stepper("get", r, 19)).join("")}</div>
     </div>
     <button class="secondary small" data-act="offer" ${giveTotal && getTotal ? "" : "disabled"}>Send offer</button>
   </section>`}`;
@@ -517,10 +544,12 @@ function sectionDiscard() {
   const p = g.players[ME()];
   const need = g.discards[ME()];
   const picked = RES.reduce((s, r) => s + draft.discard[r], 0);
+  const giving = g.ck && g.discard_to !== null && g.discard_to !== undefined;
+  const list = g.ck && g.discard_kind === "commodity" ? COMMODITIES : cardList();
   return `<section class="discard">
-    <h2>Pick ${need} cards to discard</h2>
-    ${RES.map((r) => stepper("discard", r, Math.min(p.hand[r], draft.discard[r] + need - picked))).join("")}
-    <button class="primary" data-act="discard" ${picked === need ? "" : "disabled"}>Discard ${plural(picked, "card")}</button>
+    <h2>${giving ? `Pick ${need} cards to give ${nameOf(g.discard_to)}` : `Pick ${need} cards to discard`}</h2>
+    ${list.map((r) => stepper("discard", r, Math.min(p.hand[r], draft.discard[r] + need - picked))).join("")}
+    <button class="primary" data-act="discard" ${picked === need ? "" : "disabled"}>${giving ? "Give" : "Discard"} ${plural(picked, "card")}</button>
   </section>`;
 }
 
@@ -538,8 +567,8 @@ function sectionPlayers() {
     <ul class="players">${g.players.map((p) => `<li class="pc${p.id} ${p.id === g.current ? "current" : ""}">
       <span class="dot"></span>
       <span class="pname">${esc(p.name)}${p.id === ME() ? " (you)" : ""}${room.players[p.id].online ? "" : ` <span class="offline">offline</span>`}</span>
-      <span class="badges">${g.turn_rule && p.id === g.turn_owner ? `<span class="badge">Rolling</span>` : ""}${g.partner === p.id ? `<span class="badge">Paired</span>` : ""}${g.longest_road === p.id ? `<span class="badge">Longest road</span>` : ""}${g.largest_army === p.id ? `<span class="badge">Largest army</span>` : ""}</span>
-      <span class="pstats">${plural(p.cards, "card")}, ${plural(p.dev_count, "dev card")}, ${plural(p.knights, "knight")}</span>
+      <span class="badges">${g.ck ? ckBadges(p) : ""}${g.turn_rule && p.id === g.turn_owner ? `<span class="badge">Rolling</span>` : ""}${g.partner === p.id ? `<span class="badge">Paired</span>` : ""}${g.longest_road === p.id ? `<span class="badge">Longest road</span>` : ""}${g.largest_army === p.id ? `<span class="badge">Largest army</span>` : ""}</span>
+      <span class="pstats">${plural(p.cards, "card")}, ${g.ck ? ckPlayerLine(p) : `${plural(p.dev_count, "dev card")}, ${plural(p.knights, "knight")}`}</span>
       <span class="points">${p.points}</span>
     </li>`).join("")}</ul>
     <p class="hint">First to ${g.win_points} points wins. Hidden victory point cards aren't shown until the end.${g.turn_rule ? ` ${g.turn_rule === "paired" ? "Each turn, the roller shares the turn with the player 3 seats to their left." : "After each turn, the other players may build in order."} You can only win on your own turn.` : ""}</p>
@@ -562,9 +591,15 @@ function renderGame() {
     parts.push(sectionPlayers(), sectionLog());
   } else {
     parts.push(sectionDice());
+    if (g.ck) parts.push(sectionBarbarians());
     if (g.stage === "discard" && g.discards[ME()] !== undefined) parts.push(sectionDiscard());
+    if (g.ck && g.stage === "pick") parts.push(sectionPick());
     if (g.stage === "steal" && isMyTurn()) parts.push(sectionSteal());
-    parts.push(sectionHand(), sectionBuild(), sectionDev(), sectionTrade());
+    if (g.ck) parts.push(sectionReveal());
+    parts.push(sectionHand(), sectionBuild());
+    if (g.ck) parts.push(sectionKnightActions(), sectionImprovements(), sectionProgress());
+    else parts.push(sectionDev());
+    parts.push(sectionTrade());
     const endLabel = { own: "End turn", paired: "End paired turn", special: "Done building" }[g.sub];
     if (isMyTurn()) parts.push(`<button class="primary" data-act="end_turn" ${g.stage === "main" && !g.offer ? "" : "disabled"}>${endLabel}</button>`);
     parts.push(sectionPlayers(), sectionLog());
@@ -582,7 +617,7 @@ function render() {
   else html = renderWaiting();
 
   if (screen === "room" && room.game) {
-    BoardView.drawState(room.game, { mode, ...boardHandlers });
+    BoardView.drawState(room.game, { targets: currentTargets(), ...boardHandlers });
   }
   // keep whatever someone was typing when the screen redraws
   const typing = document.activeElement && document.activeElement.id === "name" ? document.activeElement.value : null;
@@ -592,10 +627,71 @@ function render() {
   if (typing !== null && document.getElementById("name")) document.getElementById("name").value = typing;
 }
 
+// What can be clicked on the board right now, depending on what you're doing.
+function currentTargets() {
+  const g = G();
+  const L = g.legal;
+  switch (mode) {
+    case "settlement": return { vertices: L.settlements };
+    case "city": return { vertices: L.cities };
+    case "road": return { edges: L.roads };
+    case "robber": return { tiles: L.robber_tiles };
+    case "knight_build":
+    case "knight_place": return { vertices: L.knight_spots };
+    case "knight_activate": return { vertices: L.knight_activate };
+    case "knight_promote": return { vertices: L.knight_promote };
+    case "knight_chase": return { vertices: L.knight_chase };
+    case "knight_move":
+      return moveFrom === null
+        ? { vertices: Object.keys(L.knight_moves).map(Number) }
+        : { vertices: L.knight_moves[moveFrom] || [], selected: [moveFrom] };
+    case "wall": return { vertices: L.wall_spots };
+    case "card": {
+      const key = { vertex: "vertices", vertices: "vertices", tile: "tiles", tiles: "tiles", edge: "edges" }[pending.spec.kind];
+      return key ? { [key]: pending.spec.options, selected: pending.picks } : {};
+    }
+    default: return {};
+  }
+}
+
+function pickForCard(id) {
+  const { card, spec } = pending;
+  const single = { vertex: "vertex", tile: "tile", edge: "edge" }[spec.kind];
+  if (single) return act({ type: "play_progress", card, [single]: id });
+  const i = pending.picks.indexOf(id);
+  if (i >= 0) pending.picks.splice(i, 1);
+  else pending.picks.push(id);
+  if (pending.picks.length === (spec.count || 2)) return act({ type: "play_progress", card, [spec.kind]: [...pending.picks] });
+  render();
+}
+
+function confirmCard() {
+  const { card, spec, picks } = pending;
+  const a = { type: "play_progress", card };
+  if (spec.kind === "dice") { a.red = +draft.alch[0]; a.yellow = +draft.alch[1]; }
+  else if (["resource", "commodity", "card"].includes(spec.kind)) a.resource = draft.cardPick;
+  else if (spec.kind === "player") a.victim = draft.victim;
+  else if (spec.kind === "vertices") a.vertices = [...picks];
+  pending = null;
+  mode = null;
+  act(a);
+}
+
 const boardHandlers = {
-  onVertex: (vertex) => act({ type: mode === "city" ? "place_city" : "place_settlement", vertex }),
-  onEdge: (edge) => act({ type: "place_road", edge }),
-  onTile: (tile) => act({ type: "move_robber", tile }),
+  onVertex: (vertex) => {
+    const vertexActions = {
+      settlement: "place_settlement", city: "place_city", knight_build: "build_knight", knight_place: "place_knight",
+      knight_activate: "activate_knight", knight_promote: "promote_knight", knight_chase: "chase_robber", wall: "build_wall",
+    };
+    if (mode === "card") return pickForCard(vertex);
+    if (mode === "knight_move") {
+      if (moveFrom === null || moveFrom === vertex) { moveFrom = moveFrom === vertex ? null : vertex; return render(); }
+      return act({ type: "move_knight", vertex: moveFrom, to: vertex });
+    }
+    if (vertexActions[mode]) act({ type: vertexActions[mode], vertex });
+  },
+  onEdge: (edge) => (mode === "card" ? pickForCard(edge) : act({ type: "place_road", edge })),
+  onTile: (tile) => (mode === "card" ? pickForCard(tile) : act({ type: "move_robber", tile })),
 };
 
 // =================================================================== clicks
@@ -614,6 +710,10 @@ panel.addEventListener("click", (ev) => {
     case "rule":
       homeRule = d.v;
       store("isles:rule", d.v);
+      return render();
+    case "ck":
+      homeCk = !homeCk;
+      store("isles:ck", homeCk ? "1" : "0");
       return render();
     case "create": return createRoom();
     case "find": return openRoom(document.getElementById("code").value);
@@ -639,7 +739,26 @@ panel.addEventListener("click", (ev) => {
     case "buy_dev": return act({ type: "buy_dev" });
     case "mode":
       mode = mode === d.mode ? null : d.mode;
+      moveFrom = null;
+      pending = null;
       return render();
+    case "improve": return act({ type: "improve", track: d.track });
+    case "card_play": {
+      const spec = G().legal.cards[d.card];
+      if (!spec) return;
+      if (spec.kind === "none") return act({ type: "play_progress", card: d.card });
+      pending = { card: d.card, index: +d.index, spec, picks: [] };
+      mode = ["vertex", "vertices", "tile", "tiles", "edge"].includes(spec.kind) ? "card" : null;
+      return render();
+    }
+    case "card_confirm": return confirmCard();
+    case "card_cancel":
+      pending = null;
+      if (mode === "card") mode = null;
+      return render();
+    case "pick": return act({ type: "pick", resource: d.res });
+    case "take_progress": return act({ type: "take_progress", card: d.card });
+    case "take_cards": return act({ type: "take_cards", cards: draft.take });
     case "play": {
       const action = { type: "play_dev", card: d.card };
       if (d.card === "year_of_plenty") action.resources = draft.yop;
@@ -664,6 +783,9 @@ panel.addEventListener("change", (ev) => {
   if (!f) return;
   const v = ev.target.value;
   if (f === "to") draft.to = +v;
+  else if (f === "victim") draft.victim = +v;
+  else if (f === "alchRed") draft.alch[0] = +v;
+  else if (f === "alchYellow") draft.alch[1] = +v;
   else if (f === "yop0") draft.yop[0] = v;
   else if (f === "yop1") draft.yop[1] = v;
   else draft[f] = v;
@@ -677,8 +799,11 @@ panel.addEventListener("keydown", (ev) => {
 });
 
 document.addEventListener("keydown", (ev) => {
-  if (ev.key === "Escape" && room && room.game && ["road", "settlement", "city"].includes(mode) && room.game.stage === "main") {
+  const cancellable = ["road", "settlement", "city", "knight_build", "knight_activate", "knight_promote", "knight_chase", "knight_move", "wall", "card"];
+  if (ev.key === "Escape" && room && room.game && room.game.stage === "main" && (cancellable.includes(mode) || pending)) {
     mode = null;
+    moveFrom = null;
+    pending = null;
     render();
   }
 });
@@ -693,6 +818,7 @@ setInterval(() => {
 setTheme(load("theme") || "chart");
 homeVariant = GAME_TYPES[load("isles:variant")] ? load("isles:variant") : "base";
 homeRule = TURN_RULES[load("isles:rule")] ? load("isles:rule") : "special_build";
+homeCk = load("isles:ck") === "1";
 const startCode = new URLSearchParams(location.search).get("room");
 if (startCode) openRoom(startCode);
 else goHome();

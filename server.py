@@ -26,6 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from game.board import generate_board
+from game.ck import CKGame
 from game.engine import TURN_RULES, VARIANTS, Game, RuleError
 
 STATIC = Path(__file__).parent / "static"
@@ -44,8 +45,9 @@ class Seat:
 
 
 class Room:
-    def __init__(self, code: str, variant: str = "base", turn_rule: str = "special_build"):
+    def __init__(self, code: str, variant: str = "base", turn_rule: str = "special_build", ck: bool = False):
         self.code = code
+        self.ck = ck  # Cities & Knights
         self.variant = variant  # "base" (2-4 players) or "big" (5-6 player expansion)
         self.turn_rule = turn_rule
         self.max_players = VARIANTS[variant]["max_players"]
@@ -72,6 +74,7 @@ class Room:
             "host": 0,
             "variant": self.variant,
             "turn_rule": self.turn_rule,
+            "ck": self.ck,
             "max_players": self.max_players,
             "players": [{"name": s.name, "online": bool(s.sockets)} for s in self.seats],
             "board": self.board.to_dict() if self.game is None else None,
@@ -123,6 +126,7 @@ class NewRoom(BaseModel):
     name: str
     variant: str = "base"
     turn_rule: str = "special_build"
+    ck: bool = False
 
 
 @app.get("/api/board")
@@ -140,7 +144,7 @@ def create_room(req: NewRoom):
     now = time.time()
     for code in [c for c, r in rooms.items() if now - r.touched > ROOM_IDLE_LIMIT]:
         del rooms[code]
-    room = Room(new_code(), req.variant, req.turn_rule)
+    room = Room(new_code(), req.variant, req.turn_rule, req.ck)
     seat = Seat(clean_name(req.name))
     room.seats.append(seat)
     rooms[room.code] = room
@@ -158,6 +162,7 @@ def room_info(code: str):
         "full": len(room.seats) >= room.max_players,
         "variant": room.variant,
         "turn_rule": room.turn_rule,
+        "ck": room.ck,
         "max_players": room.max_players,
     }
 
@@ -233,7 +238,8 @@ async def handle(room: Room, you: int, msg: dict, ws: WebSocket) -> None:
             raise RuleError("Only the host can start the game.")
         if len(room.seats) < MIN_PLAYERS:
             raise RuleError("You need at least one friend in the room to start.")
-        room.game = Game(room.board, [s.name for s in room.seats], turn_rule=room.turn_rule)
+        game_class = CKGame if room.ck else Game
+        room.game = game_class(room.board, [s.name for s in room.seats], turn_rule=room.turn_rule)
 
     elif kind == "remove":
         seat = msg.get("seat")

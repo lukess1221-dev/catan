@@ -111,7 +111,16 @@ const BoardView = (() => {
   const SETTLEMENT = "M-0.15,0.12 L-0.15,-0.04 L0,-0.18 L0.15,-0.04 L0.15,0.12 Z";
   const CITY = "M-0.25,0.15 L-0.25,-0.03 L-0.07,-0.03 L-0.07,-0.13 L0.06,-0.25 L0.19,-0.13 L0.19,0.15 Z";
 
+  const KNIGHT = "M-0.15,-0.13 L0.15,-0.13 L0.15,0.03 Q0.15,0.16 0,0.22 Q-0.15,0.16 -0.15,0.03 Z"; // a shield
+
   function drawPieces(state, layer) {
+    // city walls sit under their cities
+    for (const [vid, pid] of Object.entries(state.walls || {})) {
+      const v = board.vertices[+vid];
+      el("rect", {
+        class: `wall pc${pid}`, x: (v.x - 0.3) * S, y: (v.y - 0.3) * S, width: 0.6 * S, height: 0.6 * S, rx: 0.12 * S,
+      }, layer);
+    }
     for (const [eid, pid] of Object.entries(state.roads)) {
       const g = el("g", { class: `pc${pid}` }, layer);
       el("line", { class: "road-edge", ...roadEnds(+eid) }, g);
@@ -126,30 +135,51 @@ const BoardView = (() => {
         "vector-effect": "non-scaling-stroke",
       }, layer);
     }
+    // metropolis: a flag in the improvement's color above the city
+    for (const [track, m] of Object.entries(state.metropolis || {})) {
+      if (!m) continue;
+      const v = board.vertices[m.vertex];
+      const x = (v.x + 0.12) * S, y = (v.y - 0.42) * S;
+      el("line", { class: "metro-pole", x1: x, y1: y, x2: x, y2: y + 0.24 * S }, layer);
+      el("path", { class: `metro-flag track-${track}`, d: `M${x},${y} L${x + 0.2 * S},${y + 0.06 * S} L${x},${y + 0.12 * S} Z` }, layer);
+    }
+    // knights: a shield with one bar per level; inactive knights are faded
+    for (const [vid, k] of Object.entries(state.knights || {})) {
+      const v = board.vertices[+vid];
+      const g = el("g", { class: `knight pc${k.player} ${k.active ? "active" : "inactive"}`,
+        transform: `translate(${v.x * S} ${v.y * S}) scale(${S * 1.3})` }, layer);
+      el("path", { class: "knight-body", d: KNIGHT, "vector-effect": "non-scaling-stroke" }, g);
+      for (let i = 0; i < k.level; i++) {
+        el("rect", { class: "knight-bar", x: -0.09, y: -0.08 + i * 0.075, width: 0.18, height: 0.04, rx: 0.015 }, g);
+      }
+    }
+    if (state.merchant) {
+      const t = board.tiles[state.merchant.tile];
+      const x = (t.x + 0.42) * S, y = (t.y - 0.18) * S;
+      const g = el("g", { class: `merchant pc${state.merchant.player}` }, layer);
+      el("circle", { cx: x, cy: y, r: 0.16 * S }, g);
+      const label = el("text", { x, y, "font-size": 0.18 * S }, g);
+      label.textContent = "M";
+    }
   }
 
+  // ui.targets = { vertices, edges, tiles, selected } lists the things you can click right now.
   function drawTargets(state, ui, layer) {
-    const { mode } = ui;
-    if (mode === "settlement" || mode === "city") {
-      const ids = mode === "city" ? state.legal.cities : state.legal.settlements;
-      for (const vid of ids) {
-        const v = board.vertices[vid];
-        const c = el("circle", { class: "spot live", cx: v.x * S, cy: v.y * S, r: 0.16 * S, tabindex: 0 }, layer);
-        c.addEventListener("click", () => ui.onVertex(vid));
-      }
+    const t = ui.targets || {};
+    const selected = new Set(t.selected || []);
+    for (const vid of t.vertices || []) {
+      const v = board.vertices[vid];
+      const c = el("circle", { class: `spot live${selected.has(vid) ? " picked" : ""}`, cx: v.x * S, cy: v.y * S, r: 0.17 * S }, layer);
+      c.addEventListener("click", () => ui.onVertex(vid));
     }
-    if (mode === "road") {
-      for (const eid of state.legal.roads) {
-        const line = el("line", { class: "edge-spot live", ...roadEnds(eid, 0.18) }, layer);
-        line.addEventListener("click", () => ui.onEdge(eid));
-      }
+    for (const eid of t.edges || []) {
+      const line = el("line", { class: "edge-spot live", ...roadEnds(eid, 0.18) }, layer);
+      line.addEventListener("click", () => ui.onEdge(eid));
     }
-    if (mode === "robber") {
-      for (const tid of state.legal.robber_tiles) {
-        const t = board.tiles[tid];
-        const poly = el("polygon", { class: "tile-target", points: toAttr(hexPoints(t.x, t.y, 0.9)) }, layer);
-        poly.addEventListener("click", () => ui.onTile(tid));
-      }
+    for (const tid of t.tiles || []) {
+      const tile = board.tiles[tid];
+      const poly = el("polygon", { class: `tile-target${selected.has(tid) ? " picked" : ""}`, points: toAttr(hexPoints(tile.x, tile.y, 0.9)) }, layer);
+      poly.addEventListener("click", () => ui.onTile(tid));
     }
   }
 
@@ -171,7 +201,8 @@ const BoardView = (() => {
     drawPieces(state, layers.pieces);
     drawRobber(state.robber, layers.robber);
     drawTargets(state, ui, layers.targets);
-    svg.classList.toggle("picking", Boolean(ui.mode));
+    const t = ui.targets || {};
+    svg.classList.toggle("picking", Boolean((t.vertices || []).length || (t.edges || []).length || (t.tiles || []).length));
   }
 
   return { render, drawState };

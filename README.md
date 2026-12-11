@@ -13,6 +13,20 @@ Pick one on the home page when you create a room.
 
   Either way, you can only win on your own turn (including your paired turn).
 
+### Cities & Knights
+
+Switch it on under **Expansions** when you create a room. It works with either board and turn rule.
+
+- Your second setup placement is a city. Cities on forest, pasture and mountains produce a resource plus a commodity (paper, cloth, coin).
+- Three dice: red, yellow and an event die. Ship faces move the barbarians; after 7 steps they attack. Barbarian strength is the number of cities; defense is the total strength of active knights. If the knights hold, the strongest defender gets a Defender of Catan point; if not, the weakest defenders each lose a city. Gate faces give progress cards to players whose improvement level in that color covers the red die.
+- Knights: recruit (sheep + ore), activate (wheat), promote (sheep + ore, mighty needs the Fortress). Active knights can move along your roads, push away weaker knights, and chase the robber. Knights block other players' roads.
+- City improvements in trade (cloth), politics (coin) and science (paper). Level 3 unlocks the Trading House, Fortress or Aqueduct; the first to level 4 in a color gets its metropolis (+2 points).
+- City walls (2 brick) let you hold 2 more cards on a 7. The robber doesn't move until the first barbarian attack.
+- All 54 progress cards replace development cards. You can hold 4; victory point cards are revealed right away.
+- First to 13 points on their own turn wins.
+
+To keep online games moving, three choices that belong to other players are made automatically: which city the barbarians take (one without a wall and with the least production), which knight leaves on a Deserter (the weakest), and which commodity is handed over for a Commercial Harbor (the one they have most of). A new metropolis goes on your best city.
+
 ## How a game works
 
 1. One person (the host) opens the site, types a name, picks a game type and clicks **Create a room**.
@@ -76,6 +90,8 @@ Run `pytest`. The tests cover both boards, the game rules (including full games 
 | `static/icons.js` | The pictures on each resource tile. Replace them with your own SVG art |
 | `static/board.js` | Draws the board, pieces and clickable spots |
 | `static/app.js` | Home, join, waiting room and game screens |
+| `game/ck.py` | **Cities & Knights rules**, built on top of the base engine |
+| `static/ck.js` | Cities & Knights panels: barbarians, knights, improvements, progress cards |
 | `static/app.css` | Page layout and shapes |
 | `render.yaml` | Hosting setup for Render |
 
@@ -91,6 +107,7 @@ Open `static/theme.css`. Each theme is one block of variables, for example `--ti
 4. ~~Online play: rooms, invite links, one device per player, hidden cards, reconnecting~~
 5. Put it online with a permanent link (see Option B)
 6. ~~5–6 player expansion~~
+6. ~~Cities & Knights~~
 7. Polish: chat, turn timer, sounds, animations, a "your turn" alert
 8. Room settings like Colonist's: victory points to win, discard limit, turn timer
 9. Save games so a server restart doesn't end them
