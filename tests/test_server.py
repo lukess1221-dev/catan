@@ -101,3 +101,23 @@ def test_host_can_shuffle_and_remove_before_start(client):
         assert [p["name"] for p in latest(host)["players"]] == ["Luke", "Jordan"]
     with client.websocket_connect(f"/ws/{code}?token={tokens[1]}") as removed:
         assert removed.receive_json()["kind"] == "gone"
+
+
+def test_six_player_room(client):
+    host = client.post("/api/rooms", json={"name": "P1", "variant": "big", "turn_rule": "paired"}).json()
+    for i in range(2, 7):
+        r = client.post(f"/api/rooms/{host['code']}/join", json={"name": f"P{i}"})
+        assert r.status_code == 200, r.text
+    assert client.post(f"/api/rooms/{host['code']}/join", json={"name": "P7"}).status_code == 400
+    info = client.get(f"/api/rooms/{host['code']}").json()
+    assert info["variant"] == "big" and info["max_players"] == 6 and info["full"]
+    with client.websocket_connect(f"/ws/{host['code']}?token={host['token']}") as ws:
+        view = latest(ws)
+        assert len(view["board"]["tiles"]) == 30
+        ws.send_json({"kind": "start"})
+        game = latest(ws)["game"]
+        assert game["variant"] == "big" and game["turn_rule"] == "paired" and len(game["players"]) == 6
+
+
+def test_bad_game_type_rejected(client):
+    assert client.post("/api/rooms", json={"name": "A", "variant": "huge"}).status_code == 400

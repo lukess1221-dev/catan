@@ -26,11 +26,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from game.board import generate_board
-from game.engine import Game, RuleError
+from game.engine import TURN_RULES, VARIANTS, Game, RuleError
 
 STATIC = Path(__file__).parent / "static"
 CODE_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O or 1/I/L mix-ups
-MAX_PLAYERS = 4
 MIN_PLAYERS = 2
 ROOM_IDLE_LIMIT = 12 * 60 * 60  # forget rooms nobody has touched for 12 hours
 
@@ -45,15 +44,18 @@ class Seat:
 
 
 class Room:
-    def __init__(self, code: str):
+    def __init__(self, code: str, variant: str = "base", turn_rule: str = "special_build"):
         self.code = code
+        self.variant = variant  # "base" (2-4 players) or "big" (5-6 player expansion)
+        self.turn_rule = turn_rule
+        self.max_players = VARIANTS[variant]["max_players"]
         self.seats: list[Seat] = []
         self.game: Game | None = None
         self.touched = time.time()
         self.shuffle()
 
     def shuffle(self) -> None:
-        self.board = generate_board()
+        self.board = generate_board(variant=self.variant)
 
     def seat_of(self, token: str) -> int | None:
         for i, seat in enumerate(self.seats):
@@ -68,6 +70,9 @@ class Room:
             "code": self.code,
             "you": you,
             "host": 0,
+            "variant": self.variant,
+            "turn_rule": self.turn_rule,
+            "max_players": self.max_players,
             "players": [{"name": s.name, "online": bool(s.sockets)} for s in self.seats],
             "board": self.board.to_dict() if self.game is None else None,
             "game": self.game.to_dict(viewer=you) if self.game else None,
@@ -114,18 +119,28 @@ class NameIn(BaseModel):
     name: str
 
 
+class NewRoom(BaseModel):
+    name: str
+    variant: str = "base"
+    turn_rule: str = "special_build"
+
+
 @app.get("/api/board")
-def preview_board():
+def preview_board(variant: str = "base"):
     """A random board for the home screen."""
-    return generate_board().to_dict()
+    if variant not in VARIANTS:
+        raise HTTPException(400, "Unknown board.")
+    return generate_board(variant=variant).to_dict()
 
 
 @app.post("/api/rooms")
-def create_room(req: NameIn):
+def create_room(req: NewRoom):
+    if req.variant not in VARIANTS or req.turn_rule not in TURN_RULES:
+        raise HTTPException(400, "Pick a game type.")
     now = time.time()
     for code in [c for c, r in rooms.items() if now - r.touched > ROOM_IDLE_LIMIT]:
         del rooms[code]
-    room = Room(new_code())
+    room = Room(new_code(), req.variant, req.turn_rule)
     seat = Seat(clean_name(req.name))
     room.seats.append(seat)
     rooms[room.code] = room
@@ -140,7 +155,10 @@ def room_info(code: str):
         "host": room.seats[0].name,
         "players": [s.name for s in room.seats],
         "started": room.game is not None,
-        "full": len(room.seats) >= MAX_PLAYERS,
+        "full": len(room.seats) >= room.max_players,
+        "variant": room.variant,
+        "turn_rule": room.turn_rule,
+        "max_players": room.max_players,
     }
 
 
@@ -150,7 +168,7 @@ async def join_room(code: str, req: NameIn):
     name = clean_name(req.name)
     if room.game is not None:
         raise HTTPException(400, "That game has already started.")
-    if len(room.seats) >= MAX_PLAYERS:
+    if len(room.seats) >= room.max_players:
         raise HTTPException(400, "That room is full.")
     if any(s.name.lower() == name.lower() for s in room.seats):
         raise HTTPException(400, "Someone in the room already has that name. Pick another.")
@@ -215,7 +233,7 @@ async def handle(room: Room, you: int, msg: dict, ws: WebSocket) -> None:
             raise RuleError("Only the host can start the game.")
         if len(room.seats) < MIN_PLAYERS:
             raise RuleError("You need at least one friend in the room to start.")
-        room.game = Game(room.board, [s.name for s in room.seats])
+        room.game = Game(room.board, [s.name for s in room.seats], turn_rule=room.turn_rule)
 
     elif kind == "remove":
         seat = msg.get("seat")

@@ -1,10 +1,21 @@
 # Isles
 
-An online island-building board game for you and up to 3 friends. It plays like the classic hex-and-resources game, with its own look. Everyone plays on their own phone or laptop, from anywhere.
+An online island-building board game for you and up to 5 friends. It plays like the classic hex-and-resources game, with its own look. Everyone plays on their own phone or laptop, from anywhere.
+
+## Game types
+
+Pick one on the home page when you create a room.
+
+- **Classic:** 2 to 4 players on a 19-tile island.
+- **5–6 player expansion:** up to 6 players on a 30-tile island (rows of 3-4-5-6-5-4-3) with 2 deserts, 28 number tokens, 11 harbors, 24 of each resource card and 34 development cards. With 5 or 6 players, one of two official rules lets players act between turns:
+  - **Special build phase:** after each turn, every other player in order may build or buy development cards with the cards in hand. No trading and no playing cards. Players who can't afford anything are skipped automatically. Colonist uses this rule.
+  - **Paired players:** each turn is shared by the dice roller and the player 3 seats to their left. The partner may build, trade with the bank and play one development card, but can't roll or trade with players. This is the official rule since 2021.
+
+  Either way, you can only win on your own turn (including your paired turn).
 
 ## How a game works
 
-1. One person (the host) opens the site, types a name and clicks **Create a room**.
+1. One person (the host) opens the site, types a name, picks a game type and clicks **Create a room**.
 2. The host copies the **invite link** and texts it to friends.
 3. Each friend opens the link, types a name and clicks **Join the room**. They show up in the host's player list.
 4. The host clicks **Shuffle board** until they like it, then **Start game**. That board is locked in for everyone.
@@ -52,7 +63,7 @@ On the free plan, the site goes to sleep after 15 minutes with nobody connected.
 
 ## Tests
 
-Run `pytest`. The tests cover the board rules, the game rules (including 30 full games played by random moves), and rooms with four simulated players: joining, hidden cards, out-of-turn moves and reconnecting.
+Run `pytest`. The tests cover both boards, the game rules (including full games played by random moves with 3 to 6 players under both expansion rules), and rooms: joining, hidden cards, out-of-turn moves, reconnecting and 6-player rooms.
 
 ## Where things live
 
@@ -79,6 +90,7 @@ Open `static/theme.css`. Each theme is one block of variables, for example `--ti
 3. ~~Game engine and game screen~~
 4. ~~Online play: rooms, invite links, one device per player, hidden cards, reconnecting~~
 5. Put it online with a permanent link (see Option B)
-6. Polish: chat, turn timer, sounds, animations, a "your turn" alert
-7. Room settings like Colonist's: victory points to win, discard limit, turn timer
-8. Save games so a server restart doesn't end them
+6. ~~5–6 player expansion~~
+7. Polish: chat, turn timer, sounds, animations, a "your turn" alert
+8. Room settings like Colonist's: victory points to win, discard limit, turn timer
+9. Save games so a server restart doesn't end them

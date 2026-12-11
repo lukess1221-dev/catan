@@ -9,6 +9,18 @@ Turn flow
           The second settlement pays one of each adjacent resource.
   play:   roll -> (on a 7: discard -> move robber -> steal) -> main -> end turn
           In "main" a player can build, buy/play development cards, and trade.
+
+5-6 player expansion (board variant "big", with 5 or 6 players)
+  Between turns, one of two official rules gives other players a chance to act:
+  special_build  After your turn, every other player in order may build with the
+                 cards in hand (roads, settlements, cities, development cards).
+                 No trading and no playing development cards.
+  paired         Each turn is shared by two players: you, and the third player to
+                 your left. After you finish, your partner may build, trade with the
+                 bank and play one development card, but may not roll or trade
+                 with other players. Then the turn moves to your left.
+  You can only win while it's your turn (including your paired turn). Points reached
+  during someone else's special build count when your own turn starts.
 """
 
 from __future__ import annotations
@@ -28,6 +40,19 @@ DEV_DECK = ["knight"] * 14 + ["vp"] * 5 + ["road_building"] * 2 + ["year_of_plen
 PIECE_LIMITS = {"road": 15, "settlement": 5, "city": 4}
 BANK_SIZE = 19
 WIN_POINTS = 10
+
+# The 5-6 player expansion adds 5 of each resource card and 9 development cards
+# (6 knights and 1 each of monopoly, year of plenty and road building).
+VARIANTS = {
+    "base": {"bank": BANK_SIZE, "deck": DEV_DECK, "max_players": 4},
+    "big": {
+        "bank": 24,
+        "deck": ["knight"] * 20 + ["vp"] * 5 + ["road_building"] * 3 + ["year_of_plenty"] * 3 + ["monopoly"] * 3,
+        "max_players": 6,
+    },
+}
+TURN_RULES = ("special_build", "paired")
+BETWEEN_TURNS_MIN_PLAYERS = 5
 LONGEST_ROAD_MIN = 5
 LARGEST_ARMY_MIN = 3
 
@@ -59,15 +84,26 @@ def describe(cards: dict) -> str:
 
 
 class Game:
-    def __init__(self, board: Board, names: list[str], seed: int | None = None):
-        if not 2 <= len(names) <= 4:
-            raise RuleError("A game needs 2 to 4 players.")
+    def __init__(self, board: Board, names: list[str], seed: int | None = None, turn_rule: str = "special_build"):
+        self.variant = getattr(board, "variant", "base")
+        rules = VARIANTS[self.variant]
+        if not 2 <= len(names) <= rules["max_players"]:
+            raise RuleError(f"A game on this board needs 2 to {rules['max_players']} players.")
+        if turn_rule not in TURN_RULES:
+            raise RuleError("Unknown turn rule.")
         self.board = board
         self.rng = random.Random(seed)
         self.players = [Player(i, n) for i, n in enumerate(names)]
-        self.bank = {r: BANK_SIZE for r in RESOURCES}
-        self.deck = DEV_DECK[:]
+        self.bank = {r: rules["bank"] for r in RESOURCES}
+        self.bank_size = rules["bank"]
+        self.deck = rules["deck"][:]
         self.rng.shuffle(self.deck)
+        # The between-turns rule only kicks in on the big board with 5 or 6 players.
+        big_game = self.variant == "big" and len(names) >= BETWEEN_TURNS_MIN_PLAYERS
+        self.turn_rule = turn_rule if big_game else None
+        self.turn_owner = 0  # whose turn it is (the dice roller)
+        self.sub = "own"  # own | paired | special: which part of the turn we're in
+        self.special_queue: list[int] = []
 
         self.buildings: dict[int, dict] = {}  # vertex id -> {"player": id, "type": "settlement"|"city"}
         self.roads: dict[int, int] = {}  # edge id -> player id
@@ -283,10 +319,31 @@ class Game:
         elif self.offer and kind != "cancel_trade":
             raise RuleError("Wait for a reply to your trade offer, or cancel it.")
         handler(pid, action)
-        if self.phase == "play" and self.points(self.current) >= WIN_POINTS:
+        # You can't win during someone else's special build phase.
+        if self.phase == "play" and self.sub != "special":
+            self._check_win(self.current)
+
+    def _check_win(self, pid: int) -> None:
+        if self.points(pid) >= WIN_POINTS:
             self.phase = "over"
-            self.winner = self.current
-            self.log.append(f"{self.name(self.current)} wins with {self.points(self.current)} points!")
+            self.winner = pid
+            self.log.append(f"{self.name(pid)} wins with {self.points(pid)} points!")
+
+    def partner(self) -> int | None:
+        """Under the paired rule, the third player to the left of the dice roller."""
+        if self.turn_rule != "paired":
+            return None
+        return (self.turn_owner + 3) % len(self.players)
+
+    def can_build(self, pid: int) -> bool:
+        """Whether a player could build or buy anything with the cards in hand."""
+        p = self.players[pid]
+        return bool(
+            (p.has(COSTS["road"]) and p.pieces["road"] and self.legal_roads(pid))
+            or (p.has(COSTS["settlement"]) and p.pieces["settlement"] and self.legal_settlements(pid))
+            or (p.has(COSTS["city"]) and p.pieces["city"] and self.legal_cities(pid))
+            or (p.has(COSTS["dev"]) and self.deck)
+        )
 
     def _do_place_settlement(self, pid: int, a: dict) -> None:
         v = self._int(a, "vertex", len(self.board.vertices))
@@ -346,6 +403,7 @@ class Game:
             if self.setup_index == len(self.setup_queue):
                 self.phase = "play"
                 self.current = 0
+                self.turn_owner = 0
                 self.stage = "roll"
                 self.log.append(f"Setup done. {self.name(0)} rolls first.")
             else:
@@ -474,6 +532,8 @@ class Game:
             raise RuleError("Victory point cards count automatically.")
         if card not in p.dev:
             raise RuleError("You don't have that card, or you bought it this turn.")
+        if self.sub == "special":
+            raise RuleError("You can't play development cards during the special build phase.")
         if self.dev_played:
             raise RuleError("You can only play one development card per turn.")
         self._need("roll", "main") if card == "knight" else self._need("main")
@@ -518,6 +578,8 @@ class Game:
 
     def _do_bank_trade(self, pid: int, a: dict) -> None:
         self._need("main")
+        if self.sub == "special":
+            raise RuleError("You can't trade during the special build phase.")
         give, get = self._resource(a.get("give")), self._resource(a.get("get"))
         if give == get:
             raise RuleError("Pick two different resources.")
@@ -532,6 +594,8 @@ class Game:
 
     def _do_offer_trade(self, pid: int, a: dict) -> None:
         self._need("main")
+        if self.sub != "own":
+            raise RuleError("Trading with other players only happens on the dice roller's turn.")
         to = a.get("to")
         if to not in range(len(self.players)) or to == pid:
             raise RuleError("Pick another player to trade with.")
@@ -571,14 +635,45 @@ class Game:
     def _do_end_turn(self, pid: int, a: dict) -> None:
         self._need("main")
         p = self.players[pid]
-        p.dev += p.new_dev
+        p.dev += p.new_dev  # cards bought now become playable next time this player acts
         p.new_dev = []
-        self.current = (self.current + 1) % len(self.players)
+        self.dev_played = False
+        self.free_roads = 0
+
+        if self.turn_rule == "paired" and self.sub == "own":
+            self.sub = "paired"
+            self.current = self.partner()
+            self.stage = "main"
+            self.log.append(f"{self.name(self.current)}'s paired turn.")
+            return
+
+        if self.turn_rule == "special_build":
+            if self.sub == "own":
+                n = len(self.players)
+                self.special_queue = [(self.turn_owner + i) % n for i in range(1, n)]
+            while self.special_queue:
+                nxt = self.special_queue.pop(0)
+                if self.can_build(nxt):  # skip anyone who couldn't build anything anyway
+                    self.sub = "special"
+                    self.current = nxt
+                    self.stage = "main"
+                    self.log.append(f"{self.name(nxt)} may build (special build phase).")
+                    return
+
+        self._start_next_turn()
+
+    def _start_next_turn(self) -> None:
+        self.turn_owner = (self.turn_owner + 1) % len(self.players)
+        self.current = self.turn_owner
+        self.sub = "own"
+        self.special_queue = []
         self.stage = "roll"
         self.dice = None
         self.dev_played = False
         self.turn += 1
         self.log.append(f"{self.name(self.current)}'s turn.")
+        # Points earned during someone else's special build phase win now.
+        self._check_win(self.current)
 
     # ------------------------------------------------------------------ output
 
@@ -603,6 +698,13 @@ class Game:
             "stage": self.stage,
             "current": self.current,
             "active": active,
+            "variant": self.variant,
+            "turn_rule": self.turn_rule,
+            "sub": self.sub,
+            "turn_owner": self.turn_owner,
+            "partner": self.partner(),
+            "special_queue": self.special_queue,
+            "bank_size": self.bank_size,
             "turn": self.turn,
             "dice": self.dice,
             "players": [self._player_dict(p, viewer) for p in self.players],

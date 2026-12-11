@@ -23,6 +23,8 @@ html, body {
 .pc1 { --pc: var(--player-2); }
 .pc2 { --pc: var(--player-3); }
 .pc3 { --pc: var(--player-4); }
+.pc4 { --pc: var(--player-5); }
+.pc5 { --pc: var(--player-6); }
 .dot {
   display: inline-block;
   width: 14px;
@@ -336,3 +338,21 @@ select, input {
   font-weight: 600;
   z-index: 10;
 }
+
+/* game type choice on the home page */
+.panel h3 + .choices { margin-bottom: 12px; }
+.choices { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 14px; }
+.choices.stacked { grid-template-columns: 1fr; }
+.choice {
+  display: grid;
+  gap: 3px;
+  padding: 10px 12px;
+  text-align: left;
+  border-radius: 10px;
+  border: 2px solid var(--panel-line);
+  background: transparent;
+}
+.choice strong { font-size: 0.95rem; }
+.choice span { font-size: 0.8rem; color: var(--panel-muted); line-height: 1.35; }
+.choice[aria-pressed="true"] { border-color: var(--panel-ink); background: var(--card-bg); }
+.game-type { font-weight: 600; color: var(--panel-ink) !important; }

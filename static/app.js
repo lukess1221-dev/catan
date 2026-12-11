@@ -18,6 +18,18 @@ const DEV_HELP = {
   year_of_plenty: "Take any 2 cards from the bank.",
   monopoly: "Everyone gives you all of one resource.",
 };
+const GAME_TYPES = {
+  base: ["Classic", "2 to 4 players, 19 tiles"],
+  big: ["5–6 player expansion", "Up to 6 players, 30 tiles, 2 deserts"],
+};
+const TURN_RULES = {
+  special_build: ["Special build phase", "After each turn, everyone else may build with the cards in hand. No trading. This is the rule Colonist uses."],
+  paired: ["Paired players", "Each turn is shared with the player 3 seats to the left, who may build, trade with the bank and play a development card. The official rule since 2021."],
+};
+function gameLabel(variant, rule) {
+  return variant === "big" ? `${GAME_TYPES.big[0]}, ${TURN_RULES[rule][0].toLowerCase()}` : GAME_TYPES.base[0];
+}
+
 const THEMES = [
   ["chart", "Sea chart", ["#3f6b4a", "#e0b548", "#163a45"]],
   ["night", "Night", ["#1f7a5c", "#f2c14e", "#141a33"]],
@@ -35,6 +47,8 @@ let retry = 0;
 let mode = null; // "road" | "settlement" | "city" | "robber" while picking a spot
 let error = null;
 let draft = freshDraft();
+let homeVariant = null; // set from saved choice at start
+let homeRule = null;
 
 function freshDraft() {
   const zero = () => Object.fromEntries(RES.map((r) => [r, 0]));
@@ -155,8 +169,12 @@ function goHome(message) {
   error = message || null;
   connBanner.hidden = true;
   history.replaceState(null, "", location.pathname);
-  api("/api/board").then((b) => BoardView.render(b));
+  showPreview();
   render();
+}
+
+function showPreview() {
+  api(`/api/board?variant=${homeVariant}`).then((b) => { if (screen !== "room") BoardView.render(b); });
 }
 
 // =================================================================== home + join
@@ -167,6 +185,16 @@ function renderHome() {
   <section>
     <h2>Start a room</h2>
     <label class="field">Your name <input id="name" maxlength="20" value="${esc(load("isles:name") || "")}" autocomplete="nickname"></label>
+    <h3>Game</h3>
+    <div class="choices">${Object.entries(GAME_TYPES).map(([id, [label, sub]]) => `
+      <button class="choice" data-act="variant" data-v="${id}" aria-pressed="${homeVariant === id}"><strong>${label}</strong><span>${sub}</span></button>`).join("")}
+    </div>
+    ${homeVariant === "big" ? `
+    <h3>Between turns</h3>
+    <div class="choices stacked">${Object.entries(TURN_RULES).map(([id, [label, sub]]) => `
+      <button class="choice" data-act="rule" data-v="${id}" aria-pressed="${homeRule === id}"><strong>${label}</strong><span>${sub}</span></button>`).join("")}
+    </div>
+    <p class="hint">This only applies once there are 5 or 6 players. With fewer, turns work as in the classic game.</p>` : ""}
     <button class="primary" data-act="create">Create a room</button>
   </section>
   <section>
@@ -182,7 +210,7 @@ function renderHome() {
 function renderJoin() {
   const r = joinInfo;
   const blocked = r.started ? "This game has already started." : r.full ? "This room is full." : null;
-  return `<div><h1>Join ${esc(r.host)}'s room</h1><p>Room ${r.code}. ${plural(r.players.length, "player")} so far: ${r.players.map(esc).join(", ")}.</p></div>
+  return `<div><h1>Join ${esc(r.host)}'s room</h1><p>Room ${r.code}: ${gameLabel(r.variant, r.turn_rule)}. ${plural(r.players.length, "player")} so far: ${r.players.map(esc).join(", ")}.</p></div>
   ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ""}
   ${blocked ? `<p class="error">${blocked}</p><button class="secondary" data-act="home">Back</button>` : `
   <section>
@@ -195,7 +223,7 @@ function renderJoin() {
 async function createRoom() {
   const name = document.getElementById("name").value;
   try {
-    const r = await api("/api/rooms", { name });
+    const r = await api("/api/rooms", { name, variant: homeVariant, turn_rule: homeRule });
     store("isles:name", name.trim());
     store(tokenKey(r.code), r.token);
     connect(r.code, r.token);
@@ -245,8 +273,8 @@ function renderWaiting() {
   const r = room;
   const host = r.you === r.host;
   const link = `${location.origin}/?room=${r.code}`;
-  const seatsLeft = 4 - r.players.length;
-  return `<div><h1>Room ${r.code}</h1><p>${host ? "Send this link to your friends. They'll show up below when they join." : `You're in. Waiting for ${esc(r.players[r.host].name)} to start the game.`}</p></div>
+  const seatsLeft = r.max_players - r.players.length;
+  return `<div><h1>Room ${r.code}</h1><p class="game-type">${gameLabel(r.variant, r.turn_rule)}</p><p>${host ? "Send this link to your friends. They'll show up below when they join." : `You're in. Waiting for ${esc(r.players[r.host].name)} to start the game.`}</p></div>
   ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ""}
   <section>
     <h2>Invite link</h2>
@@ -293,6 +321,14 @@ function headline() {
     if (g.offer.to === me) return ["Trade offer", `${nameOf(g.offer.from)} wants to trade with you.`];
     if (g.offer.from === me) return ["Your turn", `Waiting for ${nameOf(g.offer.to)} to answer your offer.`];
     return [`${nameOf(g.current)}'s turn`, `${nameOf(g.offer.from)} offered ${nameOf(g.offer.to)} a trade.`];
+  }
+  if (g.sub === "special") {
+    if (isMyTurn()) return ["Special build", "You may build or buy a development card with the cards you have. No trading or playing cards."];
+    return ["Special build", `${nameOf(g.current)} may build before ${nameOf((g.turn_owner + 1) % g.players.length)}'s turn.`];
+  }
+  if (g.sub === "paired") {
+    if (isMyTurn()) return ["Your paired turn", mode ? "Click a glowing spot to build. Press Esc to cancel." : "Build, trade with the bank, or play one development card. No dice roll or player trades."];
+    return [`${nameOf(g.current)}'s paired turn`, `${nameOf(g.current)} is sharing ${nameOf(g.turn_owner)}'s turn.`];
   }
   if (!isMyTurn()) {
     const doing = {
@@ -367,7 +403,7 @@ function sectionDice() {
   return `<section class="dice-row">
     ${die(a)}${die(b)}
     <div class="dice-total">${g.dice ? a + b : ""}</div>
-    ${isMyTurn() ? `<button class="primary small" data-act="roll" ${canRoll ? "" : "disabled"}>Roll dice</button>` : ""}
+    ${isMyTurn() && g.sub === "own" ? `<button class="primary small" data-act="roll" ${canRoll ? "" : "disabled"}>Roll dice</button>` : ""}
   </section>
   ${canKnight ? `<button class="link" data-act="play" data-card="knight">Play a knight before rolling</button>` : ""}`;
 }
@@ -412,7 +448,7 @@ function sectionDev() {
   if (!cards.length) return "";
   const rows = cards.map(([c, isNew]) => {
     const stageOk = c === "knight" ? ["roll", "main"].includes(g.stage) : g.stage === "main";
-    const playable = isMyTurn() && c !== "vp" && !isNew && !g.dev_played && stageOk && !g.offer;
+    const playable = isMyTurn() && g.sub !== "special" && c !== "vp" && !isNew && !g.dev_played && stageOk && !g.offer;
     let extra = "";
     if (c === "year_of_plenty" && playable) extra = `<div class="pick">${resourceSelect("yop0", draft.yop[0])}${resourceSelect("yop1", draft.yop[1])}</div>`;
     if (c === "monopoly" && playable) extra = `<div class="pick">${resourceSelect("mono", draft.mono)}</div>`;
@@ -448,7 +484,7 @@ function sectionOffer() {
 function sectionTrade() {
   const g = G();
   if (g.offer) return sectionOffer();
-  if (!isMyTurn() || g.stage !== "main") return "";
+  if (!isMyTurn() || g.stage !== "main" || g.sub === "special") return "";
   const p = g.players[ME()];
   const others = g.players.filter((x) => x.id !== p.id);
   if (draft.to === null || draft.to === p.id) draft.to = others[0].id;
@@ -465,7 +501,7 @@ function sectionTrade() {
     </div>
     <p class="hint">Numbers show how many you give. Ports you've built on lower them.</p>
   </section>
-  <section>
+  ${g.sub !== "own" ? "" : `<section>
     <h2>Offer a trade</h2>
     <label class="to">To <select data-field="to">${others.map((o) => `<option value="${o.id}" ${o.id === draft.to ? "selected" : ""}>${esc(o.name)} (${plural(o.cards, "card")})</option>`).join("")}</select></label>
     <div class="trade-cols">
@@ -473,7 +509,7 @@ function sectionTrade() {
       <div><h3>You get</h3>${RES.map((r) => stepper("get", r, 19)).join("")}</div>
     </div>
     <button class="secondary small" data-act="offer" ${giveTotal && getTotal ? "" : "disabled"}>Send offer</button>
-  </section>`;
+  </section>`}`;
 }
 
 function sectionDiscard() {
@@ -502,11 +538,11 @@ function sectionPlayers() {
     <ul class="players">${g.players.map((p) => `<li class="pc${p.id} ${p.id === g.current ? "current" : ""}">
       <span class="dot"></span>
       <span class="pname">${esc(p.name)}${p.id === ME() ? " (you)" : ""}${room.players[p.id].online ? "" : ` <span class="offline">offline</span>`}</span>
-      <span class="badges">${g.longest_road === p.id ? `<span class="badge">Longest road</span>` : ""}${g.largest_army === p.id ? `<span class="badge">Largest army</span>` : ""}</span>
+      <span class="badges">${g.turn_rule && p.id === g.turn_owner ? `<span class="badge">Rolling</span>` : ""}${g.partner === p.id ? `<span class="badge">Paired</span>` : ""}${g.longest_road === p.id ? `<span class="badge">Longest road</span>` : ""}${g.largest_army === p.id ? `<span class="badge">Largest army</span>` : ""}</span>
       <span class="pstats">${plural(p.cards, "card")}, ${plural(p.dev_count, "dev card")}, ${plural(p.knights, "knight")}</span>
       <span class="points">${p.points}</span>
     </li>`).join("")}</ul>
-    <p class="hint">First to ${g.win_points} points wins. Hidden victory point cards aren't shown until the end.</p>
+    <p class="hint">First to ${g.win_points} points wins. Hidden victory point cards aren't shown until the end.${g.turn_rule ? ` ${g.turn_rule === "paired" ? "Each turn, the roller shares the turn with the player 3 seats to their left." : "After each turn, the other players may build in order."} You can only win on your own turn.` : ""}</p>
   </section>`;
 }
 
@@ -529,7 +565,8 @@ function renderGame() {
     if (g.stage === "discard" && g.discards[ME()] !== undefined) parts.push(sectionDiscard());
     if (g.stage === "steal" && isMyTurn()) parts.push(sectionSteal());
     parts.push(sectionHand(), sectionBuild(), sectionDev(), sectionTrade());
-    if (isMyTurn()) parts.push(`<button class="primary" data-act="end_turn" ${g.stage === "main" && !g.offer ? "" : "disabled"}>End turn</button>`);
+    const endLabel = { own: "End turn", paired: "End paired turn", special: "Done building" }[g.sub];
+    if (isMyTurn()) parts.push(`<button class="primary" data-act="end_turn" ${g.stage === "main" && !g.offer ? "" : "disabled"}>${endLabel}</button>`);
     parts.push(sectionPlayers(), sectionLog());
   }
   return parts.join("");
@@ -569,6 +606,15 @@ panel.addEventListener("click", (ev) => {
   const d = btn.dataset;
   switch (d.act) {
     case "theme": setTheme(d.pick); return render();
+    case "variant":
+      homeVariant = d.v;
+      store("isles:variant", d.v);
+      showPreview();
+      return render();
+    case "rule":
+      homeRule = d.v;
+      store("isles:rule", d.v);
+      return render();
     case "create": return createRoom();
     case "find": return openRoom(document.getElementById("code").value);
     case "join": return joinRoom();
@@ -645,6 +691,8 @@ setInterval(() => {
 // =================================================================== start
 
 setTheme(load("theme") || "chart");
+homeVariant = GAME_TYPES[load("isles:variant")] ? load("isles:variant") : "base";
+homeRule = TURN_RULES[load("isles:rule")] ? load("isles:rule") : "special_build";
 const startCode = new URLSearchParams(location.search).get("room");
 if (startCode) openRoom(startCode);
 else goHome();

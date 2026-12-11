@@ -60,3 +60,35 @@ def test_vertex_degrees():
 def test_same_seed_same_board():
     assert generate_board(123).to_dict() == generate_board(123).to_dict()
     assert generate_board(123).to_dict() != generate_board(124).to_dict()
+
+
+# ---------------------------------------------------------------- 5-6 player island
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_big_board_matches_the_expansion(seed):
+    board = generate_board(seed, "big")
+    assert board.variant == "big"
+    assert len(board.tiles) == 30
+    assert Counter(t.resource for t in board.tiles) == {
+        "wood": 6, "sheep": 6, "wheat": 6, "brick": 5, "ore": 5, "desert": 2,
+    }
+    numbers = Counter(t.number for t in board.tiles if t.number)
+    assert numbers == {2: 2, 12: 2, **{n: 3 for n in (3, 4, 5, 6, 8, 9, 10, 11)}}
+    assert all(t.number is None for t in board.tiles if t.resource == "desert")
+    assert Counter(p.kind for p in board.ports) == {
+        "any": 5, "sheep": 2, "wood": 1, "brick": 1, "wheat": 1, "ore": 1,
+    }
+    used = [v for p in board.ports for v in p.vertices]
+    assert len(used) == len(set(used))
+    neighbors = tile_neighbors(board.tiles)
+    for t in board.tiles:
+        if t.number in HOT_NUMBERS:
+            assert all(board.tiles[n].number not in HOT_NUMBERS for n in neighbors[t.id])
+    assert board.tiles[board.robber_tile].resource == "desert"
+
+
+def test_big_board_rows():
+    board = generate_board(1, "big")
+    rows = Counter(t.r for t in board.tiles)
+    assert [rows[r] for r in sorted(rows)] == [3, 4, 5, 6, 5, 4, 3]
