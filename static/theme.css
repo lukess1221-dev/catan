@@ -1,0 +1,183 @@
+/* =====================================================================
+   THEMES — every color, font and size the game uses lives in this file.
+   Change a value here and refresh the page. To add a theme, copy a block,
+   give it a new data-theme name, and add a button for it in index.html.
+   ===================================================================== */
+
+@font-face {
+  font-family: "Bricolage";
+  src: url("fonts/bricolage-grotesque-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Bricolage";
+  src: url("fonts/bricolage-grotesque-latin-600-normal.woff2") format("woff2");
+  font-weight: 600;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Bricolage";
+  src: url("fonts/bricolage-grotesque-latin-800-normal.woff2") format("woff2");
+  font-weight: 800;
+  font-display: swap;
+}
+
+/* ---------- Sea chart (default): muted earth tones on a deep teal sea ---------- */
+:root,
+[data-theme="chart"] {
+  --font-ui: "Bricolage", system-ui, sans-serif;
+  --font-numbers: "Bricolage", system-ui, sans-serif;
+
+  /* page + side panel */
+  --page-bg: #163a45;
+  --panel-bg: #f3efe2;
+  --panel-ink: #1d2a2e;
+  --panel-muted: #5d6b6e;
+  --panel-line: #d8d1bd;
+  --button-bg: #1d2a2e;
+  --button-ink: #f3efe2;
+  --focus: #e8b44a;
+
+  /* sea, drawn as rings around the island */
+  --sea: #163a45;
+  --sea-ring-outer: #1b4653;
+  --sea-ring-inner: #225564;
+  --shore: #d9c79a;
+
+  /* land tiles */
+  --tile-wood: #3f6b4a;
+  --tile-brick: #b9603c;
+  --tile-sheep: #93b862;
+  --tile-wheat: #e0b548;
+  --tile-ore: #7b8591;
+  --tile-desert: #d6c49b;
+  --tile-edge: #f3efe2;
+  --tile-edge-width: 3;
+  --glyph: #ffffff;
+  --glyph-opacity: 0.28;
+
+  /* number tokens */
+  --token-bg: #f7f2e3;
+  --token-edge: #c9bd99;
+  --token-ink: #1d2a2e;
+  --token-hot: #b3261e; /* 6 and 8 */
+
+  /* harbors */
+  --port-bg: #f7f2e3;
+  --port-ink: #1d2a2e;
+  --port-line: #f7f2e3;
+
+  /* robber + hover spots */
+  --robber: #23282b;
+  --spot: #ffffff;
+
+  /* players (order matches the start screen) */
+  --player-1: #d93a2b;
+  --player-2: #2a64c9;
+  --player-3: #f7f4ea;
+  --player-4: #8a4fc4;
+  --piece-edge: #1d2a2e;
+
+  /* game panel */
+  --card-bg: #ffffff;
+  --error: #b3261e;
+}
+
+/* ---------- Night table: jewel tones on an indigo sea ---------- */
+[data-theme="night"] {
+  --page-bg: #141a33;
+  --panel-bg: #1e2647;
+  --panel-ink: #eef0fb;
+  --panel-muted: #9aa3cc;
+  --panel-line: #333d6b;
+  --button-bg: #f2c14e;
+  --button-ink: #141a33;
+  --focus: #f2c14e;
+
+  --sea: #141a33;
+  --sea-ring-outer: #1a2140;
+  --sea-ring-inner: #232d58;
+  --shore: #384479;
+
+  --tile-wood: #1f7a5c;
+  --tile-brick: #c4513f;
+  --tile-sheep: #6fbf73;
+  --tile-wheat: #f2c14e;
+  --tile-ore: #6c74a8;
+  --tile-desert: #b9a57e;
+  --tile-edge: #141a33;
+  --tile-edge-width: 4;
+  --glyph: #ffffff;
+  --glyph-opacity: 0.22;
+
+  --token-bg: #eef0fb;
+  --token-edge: #141a33;
+  --token-ink: #141a33;
+  --token-hot: #d6336c;
+
+  --port-bg: #f2c14e;
+  --port-ink: #141a33;
+  --port-line: #f2c14e;
+
+  --robber: #0b0f22;
+  --spot: #f2c14e;
+
+  --player-1: #ff5a4a;
+  --player-2: #4d8bff;
+  --player-3: #f5f5f5;
+  --player-4: #b07cff;
+  --piece-edge: #0b0f22;
+
+  --card-bg: #262f57;
+  --error: #ff8a80;
+}
+
+/* ---------- Paper craft: pastel cut-paper tiles with ink outlines ---------- */
+[data-theme="paper"] {
+  --page-bg: #cfe3ea;
+  --panel-bg: #ffffff;
+  --panel-ink: #22313f;
+  --panel-muted: #66788a;
+  --panel-line: #d9e3ea;
+  --button-bg: #22313f;
+  --button-ink: #ffffff;
+  --focus: #e86a5a;
+
+  --sea: #cfe3ea;
+  --sea-ring-outer: #bfd9e2;
+  --sea-ring-inner: #aecfdb;
+  --shore: #f6ecd4;
+
+  --tile-wood: #7fb48a;
+  --tile-brick: #e9967a;
+  --tile-sheep: #c3e09b;
+  --tile-wheat: #f5d67d;
+  --tile-ore: #b3b9c9;
+  --tile-desert: #efe2c2;
+  --tile-edge: #22313f;
+  --tile-edge-width: 2.5;
+  --glyph: #22313f;
+  --glyph-opacity: 0.35;
+
+  --token-bg: #ffffff;
+  --token-edge: #22313f;
+  --token-ink: #22313f;
+  --token-hot: #d8433a;
+
+  --port-bg: #ffffff;
+  --port-ink: #22313f;
+  --port-line: #22313f;
+
+  --robber: #22313f;
+  --spot: #22313f;
+
+  --player-1: #e05246;
+  --player-2: #3a74d0;
+  --player-3: #ffffff;
+  --player-4: #8a5cc7;
+  --piece-edge: #22313f;
+
+  --card-bg: #f3f7fa;
+  --error: #c62f26;
+}

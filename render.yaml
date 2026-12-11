@@ -1,0 +1,8 @@
+# Render reads this file to set up hosting automatically ("New > Blueprint").
+services:
+  - type: web
+    name: isles
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn server:app --host 0.0.0.0 --port $PORT
